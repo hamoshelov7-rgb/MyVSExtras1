@@ -1,0 +1,9 @@
+Package: com.custom.myvsextras
+Name: MyVSExtras
+Version: 0.7.1
+Architecture: iphoneos-arm64
+Description: All 7 4K-matched HAMO CC filters + HAMO GLITCH studio (Glitch #1, #2, #4, #5 with keyframe fade-out graph)
+Maintainer: Custom
+Author: Custom
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
