@@ -31,12 +31,12 @@ jobs:
           fi
           make clean || true
           make FINALPACKAGE=1
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp .theos/obj/MyVSExtras.dylib "$GITHUB_WORKSPACE/out/MyVSExtras.dylib"
 
       - name: Upload MyVSExtras.dylib artifact
         uses: actions/upload-artifact@v4
         with:
           name: MyVSExtras-dylib
-          path: |
-            .theos/obj/MyVSExtras.dylib
-            MyVSExtras/.theos/obj/MyVSExtras.dylib
+          path: out/MyVSExtras.dylib
           if-no-files-found: error
