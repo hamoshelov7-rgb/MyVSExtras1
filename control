@@ -1,9 +1,0 @@
-Package: com.custom.myvsextras
-Name: MyVSExtras
-Version: 0.4.0
-Architecture: iphoneos-arm64
-Description: Full multi-stage HAMO CC (ColorMatrix + Sharpen + Bloom + Vignette) for Video Star
-Maintainer: Custom
-Author: Custom
-Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000)
