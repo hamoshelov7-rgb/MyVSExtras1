@@ -1,9 +1,11 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import "HamoCCViewController.h"
 
 // ============================================================
 // MyVSExtras - Modular Custom Features Dylib for Video Star
-// Every new feature you request will be added cleanly here.
+// Features:
+//   1. HAMO CC (Transform-style editor + 7 embedded 3D LUTs)
 // ============================================================
 
 static UIButton *gFloatingButton = nil;
@@ -83,12 +85,20 @@ static UIViewController *mvse_topViewController(void) {
                                                                    message:@"قائمة المميزات الإضافية"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
 
-    // ---- Future custom features will be added below ----
-    [sheet addAction:[UIAlertAction actionWithTitle:@"حالة الدايلب (اختبار التشغيل)"
+    // ---- Feature 1: HAMO CC ----
+    [sheet addAction:[UIAlertAction actionWithTitle:@"HAMO CC"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction * _Nonnull action) {
+        HamoCCViewController *ccVC = [[HamoCCViewController alloc] init];
+        ccVC.modalPresentationStyle = UIModalPresentationFullScreen;
+        [topVC presentViewController:ccVC animated:YES completion:nil];
+    }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"حالة الدايلب"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
         UIAlertController *ok = [UIAlertController alertControllerWithTitle:@"يعمل بنجاح"
-                                                                    message:@"تم تحميل MyVSExtras.dylib داخل Video Star."
+                                                                    message:@"MyVSExtras.dylib مُفعّل مع ميزة HAMO CC (7 فلاتر LUT)."
                                                              preferredStyle:UIAlertControllerStyleAlert];
         [ok addAction:[UIAlertAction actionWithTitle:@"تم" style:UIAlertActionStyleCancel handler:nil]];
         [topVC presentViewController:ok animated:YES completion:nil];

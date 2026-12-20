@@ -6,8 +6,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MyVSExtras
 
-MyVSExtras_FILES = Tweak.xm
+MyVSExtras_FILES = Tweak.xm HamoCCViewController.m
 MyVSExtras_CFLAGS = -fobjc-arc
-MyVSExtras_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore
+MyVSExtras_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore CoreImage AVFoundation Photos UniformTypeIdentifiers
 
 include $(THEOS_MAKE_PATH)/tweak.mk
