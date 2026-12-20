@@ -1,61 +1,87 @@
 #import "HamoCCViewController.h"
-#import "HamoCCLuts.h"
+#import "HamoCCPresets.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #import <Photos/Photos.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-// Build 16x16x16 RGBA float cube data blended between identity and preset RGB LUT.
-static NSData *hamo_buildCubeData(const uint8_t *rgbData, float intensity) {
-    const int dim = HAMO_CC_LUT_DIM;
-    const size_t count = (size_t)(dim * dim * dim * 4);
-    float *cube = (float *)malloc(count * sizeof(float));
-    if (!cube) return nil;
+static inline CGFloat hamo_lerp(CGFloat a, CGFloat b, CGFloat t) {
+    return a + (b - a) * t;
+}
 
-    const float inv = 1.0f / (float)(dim - 1);
-    const float t = fmaxf(0.0f, fminf(1.0f, intensity));
-    size_t idx = 0;
-    size_t rgbIdx = 0;
+// Applies the complete multi-stage CC pipeline:
+//   1. CIColorMatrix (exact RGB tone/color grading)
+//   2. CIUnsharpMask (clarity / crispness)
+//   3. CIBloom (highlight glow / halation)
+//   4. CIVignette (edge darkening)
+static CIImage *hamo_applyPreset(CIImage *source, NSInteger presetIndex, float intensity) {
+    if (!source || presetIndex <= 0 || presetIndex >= (NSInteger)HAMO_CC_PRESET_COUNT || intensity <= 0.001f) {
+        return source;
+    }
 
-    for (int b = 0; b < dim; b++) {
-        float ib = (float)b * inv;
-        for (int g = 0; g < dim; g++) {
-            float ig = (float)g * inv;
-            for (int r = 0; r < dim; r++) {
-                float ir = (float)r * inv;
-                if (rgbData && t > 0.001f) {
-                    float pr = (float)rgbData[rgbIdx] / 255.0f;
-                    float pg = (float)rgbData[rgbIdx + 1] / 255.0f;
-                    float pb = (float)rgbData[rgbIdx + 2] / 255.0f;
-                    cube[idx++] = ir + (pr - ir) * t;
-                    cube[idx++] = ig + (pg - ig) * t;
-                    cube[idx++] = ib + (pb - ib) * t;
-                } else {
-                    cube[idx++] = ir;
-                    cube[idx++] = ig;
-                    cube[idx++] = ib;
-                }
-                cube[idx++] = 1.0f;
-                rgbIdx += 3;
-            }
+    const HamoCCPreset p = kHamoCCPresets[presetIndex];
+    const CGFloat t = fmax(0.0, fmin(1.0, (CGFloat)intensity));
+    const CGRect extent = source.extent;
+    CIImage *current = source;
+
+    // 1. Color Matrix (interpolated smoothly with identity)
+    CIFilter *matrix = [CIFilter filterWithName:@"CIColorMatrix"];
+    [matrix setValue:current forKey:kCIInputImageKey];
+    [matrix setValue:[CIVector vectorWithX:hamo_lerp(1.0, p.rX, t)
+                                         Y:hamo_lerp(0.0, p.rY, t)
+                                         Z:hamo_lerp(0.0, p.rZ, t)
+                                         W:0.0] forKey:@"inputRVector"];
+    [matrix setValue:[CIVector vectorWithX:hamo_lerp(0.0, p.gX, t)
+                                         Y:hamo_lerp(1.0, p.gY, t)
+                                         Z:hamo_lerp(0.0, p.gZ, t)
+                                         W:0.0] forKey:@"inputGVector"];
+    [matrix setValue:[CIVector vectorWithX:hamo_lerp(0.0, p.bX, t)
+                                         Y:hamo_lerp(0.0, p.bY, t)
+                                         Z:hamo_lerp(1.0, p.bZ, t)
+                                         W:0.0] forKey:@"inputBVector"];
+    [matrix setValue:[CIVector vectorWithX:0.0 Y:0.0 Z:0.0 W:1.0] forKey:@"inputAVector"];
+    [matrix setValue:[CIVector vectorWithX:p.biasR * t
+                                         Y:p.biasG * t
+                                         Z:p.biasB * t
+                                         W:0.0] forKey:@"inputBiasVector"];
+    if (matrix.outputImage) {
+        current = [matrix.outputImage imageByCroppingToRect:extent];
+    }
+
+    // 2. Unsharp Mask / Clarity
+    if (p.sharpen > 0.001) {
+        CIFilter *unsharp = [CIFilter filterWithName:@"CIUnsharpMask"];
+        [unsharp setValue:[current imageByClampingToExtent] forKey:kCIInputImageKey];
+        [unsharp setValue:@(p.sharpenRadius) forKey:kCIInputRadiusKey];
+        [unsharp setValue:@(p.sharpen * t) forKey:kCIInputIntensityKey];
+        if (unsharp.outputImage) {
+            current = [unsharp.outputImage imageByCroppingToRect:extent];
         }
     }
 
-    return [NSData dataWithBytesNoCopy:cube length:count * sizeof(float) freeWhenDone:YES];
-}
-
-static CIFilter *hamo_cubeFilter(NSInteger presetIndex, float intensity) {
-    if (presetIndex <= 0 || presetIndex >= (NSInteger)HAMO_CC_PRESET_COUNT || intensity <= 0.001f) {
-        return nil;
+    // 3. Highlight Bloom / Glow
+    if (p.bloom > 0.001) {
+        CIFilter *bloom = [CIFilter filterWithName:@"CIBloom"];
+        [bloom setValue:[current imageByClampingToExtent] forKey:kCIInputImageKey];
+        [bloom setValue:@(p.bloomRadius) forKey:kCIInputRadiusKey];
+        [bloom setValue:@(p.bloom * t) forKey:kCIInputIntensityKey];
+        if (bloom.outputImage) {
+            current = [bloom.outputImage imageByCroppingToRect:extent];
+        }
     }
-    const uint8_t *rgb = kHamoCCPresets[presetIndex].rgbData;
-    NSData *cubeData = hamo_buildCubeData(rgb, intensity);
-    if (!cubeData) return nil;
 
-    CIFilter *filter = [CIFilter filterWithName:@"CIColorCube"];
-    [filter setValue:@(HAMO_CC_LUT_DIM) forKey:@"inputCubeDimension"];
-    [filter setValue:cubeData forKey:@"inputCubeData"];
-    return filter;
+    // 4. Vignette
+    if (p.vignette > 0.001) {
+        CIFilter *vig = [CIFilter filterWithName:@"CIVignette"];
+        [vig setValue:current forKey:kCIInputImageKey];
+        [vig setValue:@(p.vignette * t) forKey:kCIInputIntensityKey];
+        [vig setValue:@(p.vignetteRad) forKey:kCIInputRadiusKey];
+        if (vig.outputImage) {
+            current = [vig.outputImage imageByCroppingToRect:extent];
+        }
+    }
+
+    return current ?: source;
 }
 
 static UIImage *hamo_normalizeImage(UIImage *image) {
@@ -103,7 +129,7 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     self.ciContext = [CIContext contextWithOptions:nil];
     self.cardViews = [NSMutableArray array];
     self.cardImageViews = [NSMutableArray array];
-    self.selectedPresetIndex = 0; // Start empty ("No Effect") like requested
+    self.selectedPresetIndex = 0; // Start empty on "No Effect"
     self.currentIntensity = 1.0f;
 
     [self setupUI];
@@ -157,7 +183,6 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     [self.saveButton addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
     [topBar addSubview:self.saveButton];
 
-    // Preview container
     UIView *previewArea = [[UIView alloc] init];
     previewArea.translatesAutoresizingMaskIntoConstraints = NO;
     previewArea.backgroundColor = [UIColor blackColor];
@@ -178,7 +203,7 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
 
     self.emptyHintLabel = [[UILabel alloc] init];
     self.emptyHintLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.emptyHintLabel.text = @"اضغط «اختيار ميديا» لتحميل صورة أو فيديو\nوتطبيق فلاتر HAMO CC";
+    self.emptyHintLabel.text = @"اضغط «اختيار ميديا» لتحميل صورة أو فيديو\nوتطبيق فلاتر HAMO CC الكاملة";
     self.emptyHintLabel.textColor = [UIColor colorWithWhite:0.75 alpha:1.0];
     self.emptyHintLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     self.emptyHintLabel.numberOfLines = 2;
@@ -191,25 +216,31 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     self.spinner.hidesWhenStopped = YES;
     [previewArea addSubview:self.spinner];
 
-    // Bottom Transform-style panel
     UIView *bottomPanel = [[UIView alloc] init];
     bottomPanel.translatesAutoresizingMaskIntoConstraints = NO;
     bottomPanel.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.95];
     [self.view addSubview:bottomPanel];
 
-    // Controls row (Pick Media + Intensity Slider)
     UIView *controlsRow = [[UIView alloc] init];
     controlsRow.translatesAutoresizingMaskIntoConstraints = NO;
     [bottomPanel addSubview:controlsRow];
 
     UIButton *pickBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     pickBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [pickBtn setTitle:@"اختيار ميديا" forState:UIControlStateNormal];
-    [pickBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    pickBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    pickBtn.backgroundColor = [UIColor colorWithWhite:0.20 alpha:1.0];
-    pickBtn.layer.cornerRadius = 8.0;
-    pickBtn.contentEdgeInsets = UIEdgeInsetsMake(6, 12, 6, 12);
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *cfg = [UIButtonConfiguration filledButtonConfiguration];
+        cfg.title = @"اختيار ميديا";
+        cfg.baseBackgroundColor = [UIColor colorWithWhite:0.20 alpha:1.0];
+        cfg.baseForegroundColor = [UIColor whiteColor];
+        cfg.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+        cfg.contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
+        pickBtn.configuration = cfg;
+    } else {
+        [pickBtn setTitle:@"اختيار ميديا" forState:UIControlStateNormal];
+        [pickBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        pickBtn.backgroundColor = [UIColor colorWithWhite:0.20 alpha:1.0];
+        pickBtn.layer.cornerRadius = 8.0;
+    }
     [pickBtn addTarget:self action:@selector(pickMediaTapped) forControlEvents:UIControlEventTouchUpInside];
     [controlsRow addSubview:pickBtn];
 
@@ -231,7 +262,6 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     self.intensityLabel.textAlignment = NSTextAlignmentRight;
     [controlsRow addSubview:self.intensityLabel];
 
-    // Carousel scroll view
     self.carouselScrollView = [[UIScrollView alloc] init];
     self.carouselScrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.carouselScrollView.showsHorizontalScrollIndicator = NO;
@@ -368,13 +398,8 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableArray<UIImage *> *thumbs = [NSMutableArray arrayWithCapacity:HAMO_CC_PRESET_COUNT];
         for (NSInteger i = 0; i < (NSInteger)HAMO_CC_PRESET_COUNT; i++) {
-            CIFilter *filter = hamo_cubeFilter(i, 1.0f);
-            CIImage *output = ciBase;
-            if (filter) {
-                [filter setValue:ciBase forKey:kCIInputImageKey];
-                if (filter.outputImage) output = filter.outputImage;
-            }
-            CGImageRef cg = [self.ciContext createCGImage:output fromRect:output.extent];
+            CIImage *output = hamo_applyPreset(ciBase, i, 1.0f);
+            CGImageRef cg = [self.ciContext createCGImage:output fromRect:ciBase.extent];
             UIImage *img = cg ? [UIImage imageWithCGImage:cg] : base;
             if (cg) CGImageRelease(cg);
             [thumbs addObject:img];
@@ -389,24 +414,22 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
 
 - (void)applyPreviewFilter {
     if (self.sourceImage) {
-        CIFilter *filter = hamo_cubeFilter(self.selectedPresetIndex, self.currentIntensity);
-        if (!filter) {
+        if (self.selectedPresetIndex <= 0 || self.currentIntensity <= 0.001f) {
             self.previewImageView.image = self.sourceImage;
             return;
         }
         CIImage *ciInput = [[CIImage alloc] initWithImage:self.sourceImage];
         if (!ciInput) return;
-        [filter setValue:ciInput forKey:kCIInputImageKey];
-        CIImage *output = filter.outputImage ?: ciInput;
-        CGImageRef cg = [self.ciContext createCGImage:output fromRect:output.extent];
+        CIImage *output = hamo_applyPreset(ciInput, self.selectedPresetIndex, self.currentIntensity);
+        CGImageRef cg = [self.ciContext createCGImage:output fromRect:ciInput.extent];
         if (cg) {
             self.previewImageView.image = [UIImage imageWithCGImage:cg];
             CGImageRelease(cg);
         }
     } else if (self.videoAsset && self.player.currentItem) {
-        NSInteger preset = self.selectedPresetIndex;
-        float intensity = self.currentIntensity;
-        AVVideoComposition *comp = [self buildVideoCompositionForAsset:self.videoAsset preset:preset intensity:intensity];
+        AVVideoComposition *comp = [self buildVideoCompositionForAsset:self.videoAsset
+                                                                preset:self.selectedPresetIndex
+                                                             intensity:self.currentIntensity];
         self.player.currentItem.videoComposition = comp;
     }
 }
@@ -415,16 +438,8 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     if (preset <= 0 || intensity <= 0.001f) {
         return nil;
     }
-    NSData *cubeData = hamo_buildCubeData(kHamoCCPresets[preset].rgbData, intensity);
-    if (!cubeData) return nil;
-
     return [AVVideoComposition videoCompositionWithAsset:asset applyingCIFiltersWithHandler:^(AVAsynchronousCIImageFilteringRequest * _Nonnull request) {
-        CIImage *source = request.sourceImage;
-        CIFilter *filter = [CIFilter filterWithName:@"CIColorCube"];
-        [filter setValue:@(HAMO_CC_LUT_DIM) forKey:@"inputCubeDimension"];
-        [filter setValue:cubeData forKey:@"inputCubeData"];
-        [filter setValue:source forKey:kCIInputImageKey];
-        CIImage *output = filter.outputImage ?: source;
+        CIImage *output = hamo_applyPreset(request.sourceImage, preset, intensity);
         [request finishWithImage:output context:nil];
     }];
 }
@@ -454,7 +469,6 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     self.emptyHintLabel.hidden = YES;
     self.saveButton.enabled = YES;
 
-    // Generate small thumbnail base for fast carousel previews
     CGSize thumbSize = CGSizeMake(184, 136);
     UIGraphicsBeginImageContextWithOptions(thumbSize, YES, 1.0);
     [self.sourceImage drawInRect:CGRectMake(0, 0, thumbSize.width, thumbSize.height)];
@@ -497,7 +511,6 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
     self.saveButton.enabled = YES;
     [self.player play];
 
-    // Grab first frame for carousel thumbnails
     AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:self.videoAsset];
     gen.appliesPreferredTrackTransform = YES;
     gen.maximumSize = CGSizeMake(220, 220);
@@ -550,7 +563,7 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
 
 - (void)image:(UIImage *)image didFinishSavingWithError:(NSError *)error contextInfo:(void *)contextInfo {
     NSString *title = error ? @"خطأ" : @"تم الحفظ";
-    NSString *msg = error ? error.localizedDescription : @"تم حفظ الصورة بفلتر HAMO CC في الألبوم.";
+    NSString *msg = error ? error.localizedDescription : @"تم حفظ الصورة بفلتر HAMO CC الكامل في الألبوم.";
     [self showAlertWithTitle:title message:msg];
 }
 
@@ -577,7 +590,7 @@ static UIImage *hamo_normalizeImage(UIImage *image) {
                         [self.spinner stopAnimating];
                         self.saveButton.enabled = YES;
                         if (success) {
-                            [self showAlertWithTitle:@"تم الحفظ" message:@"تم حفظ الفيديو بفلتر HAMO CC في الألبوم."];
+                            [self showAlertWithTitle:@"تم الحفظ" message:@"تم حفظ الفيديو بفلتر HAMO CC الكامل في الألبوم."];
                         } else {
                             [self showAlertWithTitle:@"خطأ" message:error.localizedDescription ?: @"تعذر حفظ الفيديو في الألبوم."];
                         }
