@@ -1,0 +1,9 @@
+Package: com.custom.myvsextras
+Name: MyVSExtras
+Version: 0.8.0
+Architecture: iphoneos-arm64
+Description: HAMO CC (7 filters) + HAMO GLITCH (GL) + HAMO TE (3D text effects)
+Maintainer: Custom
+Author: Custom
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
