@@ -1,0 +1,9 @@
+Package: com.custom.myvsextras
+Name: MyVSExtras
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Modular custom features tweak for Video Star
+Maintainer: Custom
+Author: Custom
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
