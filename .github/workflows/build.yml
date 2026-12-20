@@ -12,15 +12,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Theos
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Install Theos and iOS SDK
         run: |
           git clone --recursive https://github.com/theos/theos.git ~/theos
+          mkdir -p ~/theos/sdks
+          curl -fsSL https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz | tar -xJf - -C ~/theos/sdks
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
 
       - name: Build arm64 dylib
         env:
           THEOS: ${{ env.THEOS }}
         run: |
+          if [ -f "MyVSExtras/Makefile" ]; then
+            cd MyVSExtras
+          fi
           make clean || true
           make FINALPACKAGE=1
 
@@ -28,5 +36,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MyVSExtras-dylib
-          path: .theos/obj/MyVSExtras.dylib
+          path: |
+            .theos/obj/MyVSExtras.dylib
+            MyVSExtras/.theos/obj/MyVSExtras.dylib
           if-no-files-found: error
