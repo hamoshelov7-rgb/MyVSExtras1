@@ -1,9 +1,0 @@
-Package: com.custom.myvsextras
-Name: MyVSExtras
-Version: 0.5.0
-Architecture: iphoneos-arm64
-Description: Cold Main CC only - exact 5-stage Core Image pipeline (S-curve, clarity, bloom, spotlight vignette, bottom falloff)
-Maintainer: Custom
-Author: Custom
-Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000)
