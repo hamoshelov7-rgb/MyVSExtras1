@@ -1,0 +1,9 @@
+Package: com.custom.myvsextras
+Name: MyVSExtras
+Version: 0.5.2
+Architecture: iphoneos-arm64
+Description: Cold Main CC (5-stage pipeline) - sideload-safe, no bundleID gate, auto-retry CC button
+Maintainer: Custom
+Author: Custom
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)
