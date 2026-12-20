@@ -1,9 +1,0 @@
-Package: com.custom.myvsextras
-Name: MyVSExtras
-Version: 0.5.1
-Architecture: iphoneos-arm64
-Description: Cold Main CC (5-stage pipeline) with guaranteed CC button + New-menu auto-injector
-Maintainer: Custom
-Author: Custom
-Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000)
